@@ -10,18 +10,20 @@
 //! structural default, not drift in a few recent paths. `get`/`post`/`patch`/
 //! `delete` now carry a `#[cfg(test)]` seam (`TestTransport`) so calls built
 //! entirely on those - `create_wallet` (POST), `update_wallet` (PATCH),
-//! `delete_wallet` (DELETE), `export_wallet_xpub` (GET) (see `stores`
-//! tests) - none of the four is a `put` call, so all four are already inside
-//! the seam's coverage, not outside it - and the `invoices`/`payments` reads
-//! and writes, run for real under `cargo test`. `put`, the `_empty`
-//! variants, and anything that calls `build_request` directly (`logout`)
-//! still cannot be exercised past their own pure helpers without the same
-//! seam extended further, or a `wasm-bindgen-test` harness (already a
-//! dev-dependency, unused in this crate's test runs). Separately, any call
-//! that reaches `js_sys::*` (URL component encoding) panics the same way on
-//! a non-wasm host regardless of transport - the seam here does not help
-//! those branches; see the `invoices`/`payments` tests for which branches
-//! that leaves untested.
+//! `delete_wallet` (DELETE), `export_wallet_xpub` (GET), `get_store_wallet`
+//! (GET), `list_stores` (GET), `rotate_store_wallet` (POST) (see `stores` and
+//! `pages::stores::wallet_tab` tests) - none of these is a `put` call, so all
+//! are already inside the seam's coverage, not outside it - and the
+//! `invoices`/`payments` reads and writes, run for real under `cargo test`.
+//! `put`, the `_empty` variants, and anything that calls `build_request`
+//! directly (`logout`) still cannot be exercised past their own pure helpers
+//! without the same seam extended further, or a `wasm-bindgen-test` harness
+//! (already a dev-dependency, unused in this crate's test runs). Separately,
+//! any call that reaches `js_sys::*` (URL component encoding, e.g. filtered
+//! list endpoints - `list_invoices`, `list_payments`, ...) panics the same
+//! way on a non-wasm host regardless of transport - the seam here does not
+//! help those branches; see the `invoices`/`payments` tests for which
+//! branches that leaves untested.
 
 use std::{cell::RefCell, rc::Rc};
 
