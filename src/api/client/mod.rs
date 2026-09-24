@@ -1,29 +1,24 @@
 //! HTTP client for the payserver API.
 //!
 //! Every method in this module's six files reaches the network only through
-//! `get`/`get_text`/`post`/`put`/`patch`/`delete` (plus the `_empty` variants)
-//! below, which call into `gloo-net` and panic the instant a request is built
-//! outside an actual wasm host - so `cargo test` cannot observe the method,
-//! path, or body any of them send. That is true of all 52 `pub async fn`s
-//! here (15 `admin`, 1 `health`, 8 `invoices`, 3 `payments`, 2 `plugins`, 23
-//! `stores`), not just the wallet calls below: it is this module's
-//! structural default, not drift in a few recent paths. `get`/`post`/`patch`/
-//! `delete` now carry a `#[cfg(test)]` seam (`TestTransport`) so calls built
-//! entirely on those - `create_wallet` (POST), `update_wallet` (PATCH),
-//! `delete_wallet` (DELETE), `export_wallet_xpub` (GET), `get_store_wallet`
-//! (GET), `list_stores` (GET), `rotate_store_wallet` (POST) (see `stores` and
-//! `pages::stores::wallet_tab` tests) - none of these is a `put` call, so all
-//! are already inside the seam's coverage, not outside it - and the
-//! `invoices`/`payments` reads and writes, run for real under `cargo test`.
-//! `put`, the `_empty` variants, and anything that calls `build_request`
-//! directly (`logout`) still cannot be exercised past their own pure helpers
-//! without the same seam extended further, or a `wasm-bindgen-test` harness
-//! (already a dev-dependency, unused in this crate's test runs). Separately,
-//! any call that reaches `js_sys::*` (URL component encoding, e.g. filtered
-//! list endpoints - `list_invoices`, `list_payments`, ...) panics the same
-//! way on a non-wasm host regardless of transport - the seam here does not
-//! help those branches; see the `invoices`/`payments` tests for which
-//! branches that leaves untested.
+//! `get`/`post`/`put`/`patch`/`delete` below, which call into `gloo-net` and
+//! panic the instant a request is built outside an actual wasm host - so
+//! `cargo test` cannot observe the method, path, or body any of them send.
+//! That is true of all 52 `pub async fn`s here (15 `admin`, 1 `health`, 8
+//! `invoices`, 3 `payments`, 2 `plugins`, 23 `stores`), not just the wallet
+//! writes below: it is this module's structural default, not drift in a few
+//! recent paths. `get`/`post`/`patch`/`delete` now carry a `#[cfg(test)]` seam
+//! (`TestTransport`) so `create_wallet`/`update_wallet`/`delete_wallet` and
+//! GET-based callers like `get_store_wallet`/`list_stores` run for real under
+//! `cargo test` (see `stores` and `pages::stores::wallet_tab` tests). `list_invoices`
+//! now builds its query string with a `js_sys`-free `encode_query_param` for
+//! the same reason and runs under `cargo test` too; `put` and any other list
+//! endpoint that still builds its query string with `js_sys` (`list_payments`,
+//! ...) cannot be exercised this way yet, since `js_sys` calls into
+//! `wasm-bindgen` bindings before the request ever reaches `get`. Those need
+//! the same seam extended to `put`, the same query-builder swap, or a
+//! `wasm-bindgen-test` harness (already a dev-dependency, unused in this
+//! crate's test runs).
 
 use std::{cell::RefCell, rc::Rc};
 
