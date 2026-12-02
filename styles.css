@@ -6716,6 +6716,15 @@ tr.payment-row {
     margin-bottom: var(--space-2);
 }
 
+.checkout-chain-warning {
+    margin: 0 var(--space-4) var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--text-sm);
+    background: var(--color-warning-light);
+    border: 1px solid var(--color-warning);
+    border-radius: var(--border-radius-sm);
+}
+
 .checkout-address-value {
     display: flex;
     align-items: center;
