@@ -26,6 +26,10 @@ fn looks_like_a_private_key(xpub: &str) -> bool {
     trimmed.starts_with("xprv") || trimmed.starts_with("tprv")
 }
 
+const PRIVATE_KEY_MESSAGE: &str = "That is a private key (xprv), not a public one. Rotation \
+     needs an extended PUBLIC key - the private key should never leave the wallet software \
+     that holds it.";
+
 /// Turns a failed rotation into the message shown to the operator.
 ///
 /// The server's own message wins whenever it sent one - a real diagnosis
@@ -41,10 +45,7 @@ fn rotation_error_message(err: &ApiError, xpub: &str) -> String {
             message,
         } if !message.trim().is_empty() => message.clone(),
         ApiError::Http { status: 400, .. } if looks_like_a_private_key(xpub) => {
-            "That is a private key (xprv), not a public one. Rotation needs an \
-             extended PUBLIC key - the private key should never leave the wallet \
-             software that holds it."
-                .to_string()
+            PRIVATE_KEY_MESSAGE.to_string()
         }
         ApiError::Http { status: 400, .. } => {
             "That doesn't look like a valid extended public key, or every \
@@ -77,7 +78,26 @@ fn stores_sharing_wallet<'a>(
         .collect()
 }
 
-/// The outstanding pending/processing invoice count for `store_id`, or `None`
+/// What "Rotate" runs before the confirm step: `(outstanding, other_stores)`.
+///
+/// A pasted private key is refused first, before any request is built - the
+/// server would refuse it too, but only after the key had already left the
+/// browser. The caller clears the input on `Err`.
+async fn pre_rotation_checks(
+    api: &ApiClient,
+    store_id: &str,
+    xpub: &str,
+) -> Result<(Option<i64>, Option<Vec<String>>), &'static str> {
+    if looks_like_a_private_key(xpub) {
+        return Err(PRIVATE_KEY_MESSAGE);
+    }
+    Ok((
+        fetch_outstanding_invoice_count(api, store_id).await,
+        fetch_stores_sharing_wallet(api, store_id).await,
+    ))
+}
+
+/// The outstanding pending/processing/partially-paid invoice count for `store_id`, or `None`
 /// if either count could not be fetched.
 ///
 /// `None` is a distinct state from `Some(0)`: this backs the warning that a
@@ -87,7 +107,8 @@ fn stores_sharing_wallet<'a>(
 /// never ran.
 async fn fetch_outstanding_invoice_count(api: &ApiClient, store_id: &str) -> Option<i64> {
     let mut total = 0i64;
-    for status in ["pending", "processing"] {
+    // The same set the server keeps watching addresses for.
+    for status in ["pending", "processing", "partially_paid"] {
         let page = api
             .list_invoices(Some(store_id), Some(status), None, None, Some(1), Some(0))
             .await
@@ -165,6 +186,75 @@ fn confirm_rotation_disabled(
     rotating || loading_warnings || outstanding.is_none() || other_stores.is_none()
 }
 
+/// The three warnings the confirm step shows before a rotation.
+///
+/// Prop-only - no context, no resource - so its markup can be rendered and
+/// asserted under `cargo test`; `WalletTab` itself cannot be.
+#[component]
+fn RotationWarnings(
+    loading: bool,
+    outstanding: Option<i64>,
+    other_stores: Option<Vec<String>>,
+) -> impl IntoView {
+    let count = if loading {
+        " Checking how many...".to_string()
+    } else {
+        match outstanding {
+            Some(n) => format!(" Currently outstanding: {n}."),
+            None => " Could not check how many - the fetch failed. Check the invoices list \
+                     for this store manually before proceeding."
+                .to_string(),
+        }
+    };
+    let sharing = (!loading).then(|| match other_stores {
+        Some(names) if !names.is_empty() => view! {
+            <div class="addresses-info">
+                <IconInfo />
+                <p>
+                    "Rotation is per store, not per account. A wallet can back several \
+                     stores, so this moves only this store's payment methods. Still on the \
+                     key being replaced: "
+                    {names.join(", ")}
+                    "."
+                </p>
+            </div>
+        }
+        .into_any(),
+        Some(_) => ().into_any(),
+        None => view! {
+            <div class="addresses-info">
+                <IconInfo />
+                <p style="color: var(--color-error)">
+                    "Could not check whether other stores share this wallet - the fetch \
+                     failed. Check manually before treating a compromise response as \
+                     complete."
+                </p>
+            </div>
+        }
+        .into_any(),
+    });
+    view! {
+        <div class="addresses-info">
+            <IconInfo />
+            <p>
+                "In-flight invoices keep collecting on the old key. Pending, processing and \
+                 partially paid invoices continue to detect payments on addresses derived \
+                 from the old, replaced key after this rotation - that is correct and \
+                 expected, not a bug."
+                {count}
+            </p>
+        </div>
+        {sharing}
+        <div class="addresses-info">
+            <IconInfo />
+            <p>
+                "Derivation indices are not reset. If the account has used this xpub before, \
+                 rotation resumes where it left off; a new key starts at index 0."
+            </p>
+        </div>
+    }
+}
+
 /// Wallet rotation tab.
 #[component]
 pub fn WalletTab(store_id: String) -> impl IntoView {
@@ -189,28 +279,34 @@ pub fn WalletTab(store_id: String) -> impl IntoView {
     let (rotate_error, set_rotate_error) = signal(None::<String>);
     let (last_rotation, set_last_rotation) = signal(None::<RotateWalletResponse>);
 
-    // Runs both pre-confirmation checks. Shared by the initial "Rotate"
-    // click and the retry button below - a transient fetch failure must not
-    // be a dead end, since the confirm button stays disabled until both
-    // checks report `Some`.
+    // Runs the pre-confirmation gate and checks. Shared by the initial
+    // "Rotate" click and the retry button below - a transient fetch failure
+    // must not be a dead end, since the confirm button stays disabled until
+    // both checks report `Some`.
     let sid_checks = store_id.clone();
     let run_warning_checks = move || {
+        let xpub = new_xpub.get_untracked().trim().to_string();
+        if xpub.is_empty() {
+            return;
+        }
+        set_rotate_error.set(None);
         set_loading_warnings.set(true);
         let api = api.get();
         let sid = sid_checks.clone();
         leptos::task::spawn_local(async move {
-            // In-flight invoices (pending, processing) keep collecting on the
-            // old key after rotation - that is correct behaviour, and it is
-            // the one most likely to surprise someone rotating because a key
-            // just leaked.
-            let outstanding_count = fetch_outstanding_invoice_count(&api, &sid).await;
-            let _ = set_outstanding.try_set(outstanding_count);
-
-            // Rotation is per store, not per account: a wallet can back
-            // several stores, and only this one is about to move. Find the
-            // others still pointing at the key this store is leaving.
-            let sharing = fetch_stores_sharing_wallet(&api, &sid).await;
-            let _ = set_other_stores.try_set(sharing);
+            match pre_rotation_checks(&api, &sid, &xpub).await {
+                Err(message) => {
+                    // Don't leave a private key sitting in the input.
+                    let _ = set_new_xpub.try_set(String::new());
+                    let _ = set_rotate_error.try_set(Some(message.to_string()));
+                    let _ = set_confirming.try_set(false);
+                }
+                Ok((outstanding_count, sharing)) => {
+                    let _ = set_outstanding.try_set(outstanding_count);
+                    let _ = set_other_stores.try_set(sharing);
+                    let _ = set_confirming.try_set(true);
+                }
+            }
             let _ = set_loading_warnings.try_set(false);
         });
     };
@@ -218,13 +314,7 @@ pub fn WalletTab(store_id: String) -> impl IntoView {
     let on_start_confirm = {
         let run_warning_checks = run_warning_checks.clone();
         move |_| {
-            let xpub = new_xpub.get_untracked().trim().to_string();
-            if xpub.is_empty() {
-                return;
-            }
-            set_rotate_error.set(None);
             set_last_rotation.set(None);
-            set_confirming.set(true);
             run_warning_checks();
         }
     };
@@ -264,6 +354,9 @@ pub fn WalletTab(store_id: String) -> impl IntoView {
                 Err(e) => {
                     let message = rotation_error_message(&e, &xpub);
                     let _ = set_rotate_error.try_set(Some(message));
+                    // A timed-out rotation may have applied, and its retry then
+                    // 400s; reload the current wallet so the page shows which.
+                    let _ = set_refresh.try_update(|c| *c += 1);
                 }
             }
             let _ = set_rotating.try_set(false);
@@ -365,7 +458,7 @@ pub fn WalletTab(store_id: String) -> impl IntoView {
                             <button
                                 class="ps-btn ps-btn-primary ps-btn-sm"
                                 on:click=on_start_confirm
-                                disabled=move || new_xpub.get().trim().is_empty()
+                                disabled=move || new_xpub.get().trim().is_empty() || loading_warnings.get()
                             >
                                 "Rotate"
                             </button>
@@ -377,61 +470,13 @@ pub fn WalletTab(store_id: String) -> impl IntoView {
                         let on_retry_checks = on_retry_checks.clone();
                         view! {
                         <div class="rotation-confirm">
-                            <div class="addresses-info">
-                                <IconInfo />
-                                <p>
-                                    "In-flight invoices keep collecting on the old key. Pending \
-                                     and processing invoices continue to detect payments on \
-                                     addresses derived from the current key after this rotation - \
-                                     that is correct and expected, not a bug."
-                                    {move || if loading_warnings.get() {
-                                        " Checking how many...".to_string()
-                                    } else {
-                                        match outstanding.get() {
-                                            Some(n) => format!(" Currently outstanding: {}.", n),
-                                            None => " Could not check how many - the fetch \
-                                                      failed. Check the invoices list for this \
-                                                      store manually before proceeding."
-                                                .to_string(),
-                                        }
-                                    }}
-                                </p>
-                            </div>
-
-                            {move || (!loading_warnings.get()).then(|| match other_stores.get() {
-                                Some(names) if !names.is_empty() => view! {
-                                    <div class="addresses-info">
-                                        <IconInfo />
-                                        <p>
-                                            "Rotation is per store, not per account. A wallet can \
-                                             back several stores, so this moves only this store's \
-                                             payment methods. Still on the current key: "
-                                            {names.join(", ")}
-                                            "."
-                                        </p>
-                                    </div>
-                                }.into_any(),
-                                Some(_) => ().into_any(),
-                                None => view! {
-                                    <div class="addresses-info">
-                                        <IconInfo />
-                                        <p style="color: var(--color-error)">
-                                            "Could not check whether other stores share this \
-                                             wallet - the fetch failed. Check manually before \
-                                             treating a compromise response as complete."
-                                        </p>
-                                    </div>
-                                }.into_any(),
-                            })}
-
-                            <div class="addresses-info">
-                                <IconInfo />
-                                <p>
-                                    "Derivation indices are not reset. If the account has used \
-                                     this xpub before, rotation resumes where it left off; a new \
-                                     key starts at index 0."
-                                </p>
-                            </div>
+                            {move || view! {
+                                <RotationWarnings
+                                    loading=loading_warnings.get()
+                                    outstanding=outstanding.get()
+                                    other_stores=other_stores.get()
+                                />
+                            }}
 
                             {move || (!loading_warnings.get()
                                 && (outstanding.get().is_none() || other_stores.get().is_none()))
@@ -774,7 +819,7 @@ mod tests {
     // =========================================================================
 
     #[test]
-    fn sums_pending_and_processing_across_both_calls() {
+    fn sums_every_watched_status_across_the_calls() {
         let store_id = "22222222-2222-2222-2222-222222222222".to_string();
         let sid = store_id.clone();
         let transport: TestTransport = Arc::new(move |spec| {
@@ -786,6 +831,10 @@ mod tests {
                 == format!("/api/invoices?store_id={sid}&status=processing&limit=1&offset=0")
             {
                 Ok(serde_json::json!({ "total": 2, "invoices": [] }))
+            } else if spec.path
+                == format!("/api/invoices?store_id={sid}&status=partially_paid&limit=1&offset=0")
+            {
+                Ok(serde_json::json!({ "total": 1, "invoices": [] }))
             } else {
                 panic!("unexpected path {}", spec.path);
             }
@@ -794,7 +843,7 @@ mod tests {
 
         let count = block_on(fetch_outstanding_invoice_count(&api, &store_id));
 
-        assert_eq!(count, Some(5));
+        assert_eq!(count, Some(6));
     }
 
     #[test]
@@ -818,6 +867,88 @@ mod tests {
         let count = block_on(fetch_outstanding_invoice_count(&api, &store_id));
 
         assert_eq!(count, None);
+    }
+
+    // =========================================================================
+    // pre_rotation_checks - the private-key gate runs before any request
+    // =========================================================================
+
+    fn counting_transport() -> (TestTransport, Arc<Mutex<usize>>) {
+        let count = Arc::new(Mutex::new(0usize));
+        let c = count.clone();
+        let transport: TestTransport = Arc::new(move |_spec| {
+            *c.lock().unwrap() += 1;
+            Err(ApiError::Network("unreachable".to_string()))
+        });
+        (transport, count)
+    }
+
+    #[test]
+    fn xprv_is_rejected_before_any_request() {
+        for key in [
+            "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4s",
+            "tprv8ZgxMBicQKsPd",
+        ] {
+            let (transport, count) = counting_transport();
+            let api = ApiClient::with_test_transport("", transport);
+
+            let result = block_on(pre_rotation_checks(&api, "store-1", key));
+
+            assert_eq!(result, Err(PRIVATE_KEY_MESSAGE));
+            assert_eq!(*count.lock().unwrap(), 0, "{key} reached the transport");
+        }
+    }
+
+    #[test]
+    fn a_public_key_goes_on_to_the_checks() {
+        let (transport, count) = counting_transport();
+        let api = ApiClient::with_test_transport("", transport);
+
+        let result = block_on(pre_rotation_checks(&api, "store-1", "xpub6D4BDPcP2GT"));
+
+        assert_eq!(result, Ok((None, None)));
+        assert!(*count.lock().unwrap() > 0);
+    }
+
+    // =========================================================================
+    // RotationWarnings markup
+    // =========================================================================
+
+    fn render_warnings(outstanding: Option<i64>, other_stores: Option<Vec<String>>) -> String {
+        view! {
+            <RotationWarnings loading=false outstanding=outstanding other_stores=other_stores />
+        }
+        .to_html()
+    }
+
+    #[test]
+    fn other_stores_warning_names_a_store_sharing_the_key() {
+        let html = render_warnings(Some(0), Some(vec!["Shop B".to_string()]));
+        assert!(html.contains("Rotation is per store"));
+        assert!(html.contains("Shop B"));
+    }
+
+    #[test]
+    fn other_stores_warning_is_absent_when_none_share_the_key() {
+        let html = render_warnings(Some(0), Some(Vec::new()));
+        assert!(!html.contains("Rotation is per store"));
+        assert!(!html.contains("Could not check whether other stores"));
+    }
+
+    #[test]
+    fn in_flight_warning_says_the_old_key_and_shows_the_count() {
+        let html = render_warnings(Some(7), Some(Vec::new()));
+        assert!(html.contains("old, replaced key"));
+        assert!(!html.contains("current key"));
+        assert!(html.contains("Currently outstanding: 7."));
+        assert!(html.contains("Derivation indices are not reset"));
+    }
+
+    #[test]
+    fn a_failed_count_is_not_shown_as_zero() {
+        let html = render_warnings(None, Some(Vec::new()));
+        assert!(html.contains("Could not check how many"));
+        assert!(!html.contains("Currently outstanding"));
     }
 
     // =========================================================================
