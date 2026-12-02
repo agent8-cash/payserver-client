@@ -6,6 +6,7 @@ pub mod receiving_key;
 pub mod search;
 pub mod store;
 pub mod time;
+pub mod xpub_input;
 
 pub use chain::chain_name;
 pub use fiat::format_fiat_amount;
