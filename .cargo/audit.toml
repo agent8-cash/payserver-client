@@ -1,0 +1,12 @@
+# Advisories this repo has judged not to affect it. Each entry says why, and
+# when it should come out. Keep this list short; a fix beats a waiver.
+[advisories]
+ignore = [
+    # curve25519-dalek 4.1.3: miscomputed scalar multiplication in the AVX-512
+    # backend. That backend is x86_64-only; the shipped client is
+    # wasm32-unknown-unknown, which only ever builds the portable serial
+    # backend. The fix (>= 5.1.0) is a major bump that has to arrive through
+    # payserver-commons' `crypto` crate (ed25519-dalek / x25519-dalek). Remove
+    # this entry when the commons pin carries curve25519-dalek >= 5.1.0.
+    "RUSTSEC-2026-0620",
+]
