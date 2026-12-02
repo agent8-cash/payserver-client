@@ -15,8 +15,10 @@ use crate::api::{ApiClient, ApiError, CheckoutResponse, PaymentOption};
 use crate::services::websocket::{StatusUpdate, WebSocketService};
 use crate::util::{chain_name, format_fiat_amount};
 
+mod chain_warning;
 mod countdown;
 mod qr_picker;
+use chain_warning::ChainWarning;
 use countdown::CountdownTimer;
 use qr_picker::{QrEncoding, QrPicker};
 
@@ -441,7 +443,7 @@ fn render_checkout(
                             // Network
                             <div class="checkout-detail-row">
                                 <span class="checkout-detail-label">"Network"</span>
-                                <span class="checkout-detail-value">{chain}</span>
+                                <span class="checkout-detail-value">{chain.clone()}</span>
                             </div>
 
                             // Address with copy
@@ -456,6 +458,7 @@ fn render_checkout(
                                     <CopyButton text=addr_for_copy.clone() />
                                 </div>
                             </div>
+                            <ChainWarning chain=chain.clone() />
 
                             {wallet_actions}
                         </div>
