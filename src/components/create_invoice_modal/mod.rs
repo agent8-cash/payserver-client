@@ -13,11 +13,13 @@ use types::currency::{EXPIRATION_PRESETS, INVOICE_CURRENCY_OPTIONS};
 use crate::api::{ApiClient, CreateInvoiceRequest};
 use crate::app::{StoreContext, StoresStatus};
 
+mod advanced_fields;
 mod helpers;
 mod icons;
 
+use advanced_fields::AdvancedFields;
 use helpers::{build_metadata, is_no_wallet_error, is_valid_url};
-use icons::{IconChevron, IconClose};
+use icons::IconClose;
 
 /// Shared signal that any component can use to open the create-invoice modal.
 #[derive(Clone, Copy)]
@@ -358,48 +360,14 @@ pub fn CreateInvoiceModal() -> impl IntoView {
                         </div>
 
                         // Advanced section (collapsed by default)
-                        <div class="form-advanced-toggle">
-                            <button
-                                type="button"
-                                class="ps-btn ps-btn-ghost ps-btn-sm"
-                                on:click=move |_| set_show_advanced.update(|v| *v = !*v)
-                            >
-                                <IconChevron expanded=show_advanced />
-                                {move || if show_advanced.get() { "Hide advanced options" } else { "Show advanced options" }}
-                            </button>
-                        </div>
-
-                        <Show when=move || show_advanced.get()>
-                            <div class="form-advanced-section">
-                                // Notification URL (Webhook)
-                                <div class="form-group">
-                                    <label class="form-label" for="ci-notification-url">"Notification URL"</label>
-                                    <input
-                                        type="url"
-                                        id="ci-notification-url"
-                                        class="form-input"
-                                        placeholder="https://example.com/webhook"
-                                        prop:value=move || notification_url.get()
-                                        on:input=move |ev| set_notification_url.set(event_target_value(&ev))
-                                    />
-                                    <p class="form-help">"Receives a POST when the invoice status changes."</p>
-                                </div>
-
-                                // Redirect URL
-                                <div class="form-group">
-                                    <label class="form-label" for="ci-redirect-url">"Redirect URL"</label>
-                                    <input
-                                        type="url"
-                                        id="ci-redirect-url"
-                                        class="form-input"
-                                        placeholder="https://example.com/thank-you"
-                                        prop:value=move || redirect_url.get()
-                                        on:input=move |ev| set_redirect_url.set(event_target_value(&ev))
-                                    />
-                                    <p class="form-help">"Customer is sent here after payment."</p>
-                                </div>
-                            </div>
-                        </Show>
+                        <AdvancedFields
+                            show_advanced=show_advanced
+                            set_show_advanced=set_show_advanced
+                            notification_url=notification_url
+                            set_notification_url=set_notification_url
+                            redirect_url=redirect_url
+                            set_redirect_url=set_redirect_url
+                        />
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="ps-btn ps-btn-secondary ps-btn-sm" on:click=move |_| close()>
