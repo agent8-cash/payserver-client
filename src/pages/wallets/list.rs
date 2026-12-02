@@ -3,6 +3,7 @@ use leptos_router::components::A;
 
 use crate::api::{ApiClient, CreateWalletRequest, Wallet};
 use crate::util::receiving_key::evm_account_xpub;
+use crate::util::xpub_input::{XpubInputError, check_not_private, xpub_from_export};
 
 use super::format_date;
 use super::icons::*;
@@ -25,10 +26,42 @@ pub fn WalletsPage() -> impl IntoView {
     let (wallet_name, set_wallet_name) = signal(String::new());
     let (creating, set_creating) = signal(false);
     let (create_error, set_create_error) = signal(Option::<String>::None);
+    let (file_error, set_file_error) = signal(Option::<String>::None);
+
+    // Reads the file chosen in the upload input and, if it is a usable
+    // `derive-xpub --json` document, fills the same `xpub` signal the paste
+    // field writes to. Nothing is sent from here; the merchant still submits.
+    let on_xpub_file = move |ev: leptos::ev::Event| {
+        let input: web_sys::HtmlInputElement = event_target(&ev);
+        let Some(file) = input.files().and_then(|files| files.get(0)) else {
+            return;
+        };
+        set_file_error.set(None);
+        leptos::task::spawn_local(async move {
+            let outcome = match wasm_bindgen_futures::JsFuture::from(file.text()).await {
+                Ok(text) => xpub_from_export(&text.as_string().unwrap_or_default()),
+                Err(_) => Err(XpubInputError::Unreadable),
+            };
+            match outcome {
+                Ok(xpub_value) => {
+                    let _ = set_xpub.try_set(xpub_value);
+                }
+                Err(e) => {
+                    let _ = set_file_error.try_set(Some(e.to_string()));
+                }
+            }
+        });
+    };
 
     let on_create = move |_| {
         let xpub_value = xpub.get_untracked().trim().to_string();
         if xpub_value.is_empty() {
+            return;
+        }
+        // Same refusal the uploaded-file path applies, so a pasted private key
+        // is stopped before it is sent.
+        if let Err(e) = check_not_private(&xpub_value) {
+            set_create_error.set(Some(e.to_string()));
             return;
         }
         let name = wallet_name.get_untracked().trim().to_string();
@@ -150,6 +183,21 @@ pub fn WalletsPage() -> impl IntoView {
                 <div class="ps-card">
                     <div class="ps-card-header"><h3>"Add a wallet"</h3></div>
                     <div class="ps-card-body">
+                        <div class="form-group">
+                            <label class="form-label">"Upload derive-xpub output (JSON)"</label>
+                            <input
+                                type="file"
+                                class="form-input"
+                                accept=".json,application/json"
+                                on:change=on_xpub_file
+                            />
+                            <p class="form-help">
+                                "Choose the file written by derive-xpub --json. Only its xpub is read."
+                            </p>
+                            {move || file_error.get().map(|msg| view! {
+                                <p style="color: var(--color-error)">{msg}</p>
+                            })}
+                        </div>
                         <div class="form-group">
                             <label class="form-label">"Extended public key (xpub)"</label>
                             <input
