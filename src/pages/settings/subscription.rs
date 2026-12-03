@@ -208,7 +208,7 @@ pub fn SubscriptionCard() -> impl IntoView {
                 // and then vanishes is worse than one that never appeared.
                 return ().into_any();
             };
-            match plans_view(&*result) {
+            match plans_view(&result) {
                 PlansView::Hidden => ().into_any(),
                 PlansView::Failed(message) => view! {
                     <div class="ps-card">
