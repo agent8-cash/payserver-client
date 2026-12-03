@@ -61,6 +61,7 @@ mod health;
 mod invoices;
 mod payments;
 mod plugins;
+mod signup;
 mod standing;
 mod stores;
 
