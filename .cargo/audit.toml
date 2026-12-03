@@ -1,0 +1,29 @@
+# What `cargo audit` is allowed to pass over, and why. One entry per advisory,
+# each with the reason it is survivable HERE - never a blanket silence, and
+# never a way to make a build pass without reading the advisory first.
+#
+# `scripts/audit.sh` is a plain `cargo audit`, which reads this file from the
+# repository root. `scripts/audit.test.sh` runs through the same script, so an
+# entry added here must not be one its red case relies on (it uses
+# RUSTSEC-2020-0071).
+
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0620 - curve25519-dalek 4.1.3, "Scalar Multiplication
+    # Arithmetic Bug in AVX-512 Backend", fixed in 5.1.0.
+    #
+    # The bug is in an x86-64 AVX-512 SIMD backend. What this crate ships is a
+    # `wasm32-unknown-unknown` bundle, where that backend cannot be compiled or
+    # executed at all; the host-target build exists only to run unit tests.
+    #
+    # It is not fixable from this repository. The lockfile reaches
+    # curve25519-dalek through ed25519-dalek 2.2.0 and x25519-dalek 2.0.1, both
+    # of which require `^4.1`, so 5.1.0 cannot be selected while they stand -
+    # and both arrive via `payserver-commons`, which `Cargo.toml` pins by rev.
+    # The upgrade is therefore a payserver-commons change followed by a pin
+    # move here, which is its own piece of work and wants its own review.
+    #
+    # Added 2026-12-03, when the advisory (published 2026-11-29) first turned
+    # this gate red. Remove it with that pin move, not before.
+    "RUSTSEC-2026-0620",
+]
