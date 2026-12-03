@@ -8,6 +8,7 @@ mod api_keys;
 mod notifications;
 mod preferences;
 mod security;
+mod subscription;
 
 use account::AccountTab;
 use admin::AdminTab;

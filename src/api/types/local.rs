@@ -116,6 +116,58 @@ pub enum StandingState {
     Unknown,
 }
 
+/// A plan the signup service offers, from `/users/me/plans`.
+///
+/// Defined here for the same reason as [`AccountStandingInfo`]: the server
+/// defines it in its own crate rather than in `api-types`. Three plain fields,
+/// read-only - and deliberately no price, because the server sends none. What
+/// a plan costs is settled at the checkout link, so this client never states a
+/// price it would have to be kept in step with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignupPlan {
+    pub id: i64,
+    pub name: String,
+    /// Absent rather than empty when the plan carries no blurb.
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// The body of `GET /users/me/plans`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanList {
+    pub plans: Vec<SignupPlan>,
+}
+
+/// The body of a successful `POST /users/me/signup`.
+///
+/// `checkout_url` is absent when there is nothing to pay - the account is
+/// enrolled either way, so an absent link is not a failure.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignupStarted {
+    pub checkout_url: Option<String>,
+}
+
+#[cfg(test)]
+mod signup_tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_without_a_description_still_reads() {
+        let list: PlanList = serde_json::from_str(r#"{"plans":[{"id":7,"name":"Standard"}]}"#)
+            .expect("a plan with no description is valid");
+        assert_eq!(list.plans.len(), 1);
+        assert_eq!(list.plans[0].id, 7);
+        assert_eq!(list.plans[0].description, None);
+    }
+
+    #[test]
+    fn a_signup_with_nothing_to_pay_reads_as_no_link() {
+        let started: SignupStarted =
+            serde_json::from_str(r#"{"checkout_url":null}"#).expect("null is a valid link");
+        assert_eq!(started.checkout_url, None);
+    }
+}
+
 #[cfg(test)]
 mod standing_tests {
     use super::*;

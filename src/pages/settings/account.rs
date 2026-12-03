@@ -5,6 +5,7 @@ use leptos::prelude::*;
 use ui_kit::use_auth;
 
 use super::format_date;
+use super::subscription::SubscriptionCard;
 
 /// The line under the address once the code has been mailed. The lifetime is
 /// the server's to report: without it, the copy makes no promise about a time
@@ -323,6 +324,8 @@ pub fn AccountTab() -> impl IntoView {
                                 has_email=has_email
                                 on_changed=Callback::new(move |_| user_resource.refetch())
                             />
+
+                            <SubscriptionCard />
 
                             <div class="ps-card">
                                 <div class="ps-card-header">
