@@ -95,7 +95,10 @@ mod tests {
             Ok(serde_json::json!({ "checkout_url": "https://pay.example/c" }))
         });
         let started = block_on(client.signup_for_plan(42)).expect("a 201 is readable");
-        assert_eq!(started.checkout_url.as_deref(), Some("https://pay.example/c"));
+        assert_eq!(
+            started.checkout_url.as_deref(),
+            Some("https://pay.example/c")
+        );
     }
 
     #[test]

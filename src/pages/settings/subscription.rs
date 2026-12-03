@@ -442,11 +442,19 @@ mod tests {
     fn a_link_that_is_not_https_is_never_navigated_to() {
         // The account is enrolled either way, so each of these is a success
         // with no link to follow - never a redirect, and never a failure.
-        for url in ["javascript:alert(1)", "http://pay.example/c", "//pay.example/c"] {
+        for url in [
+            "javascript:alert(1)",
+            "http://pay.example/c",
+            "//pay.example/c",
+        ] {
             let started = SignupStarted {
                 checkout_url: Some(url.to_string()),
             };
-            assert_eq!(signup_outcome(Ok(started)), SignupOutcome::Enrolled, "{url}");
+            assert_eq!(
+                signup_outcome(Ok(started)),
+                SignupOutcome::Enrolled,
+                "{url}"
+            );
         }
     }
 
