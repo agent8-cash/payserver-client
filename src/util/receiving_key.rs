@@ -7,7 +7,7 @@
 use std::str::FromStr;
 
 use bip32::{DerivationPath, Prefix, XPrv};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// The account-level path the server documents for an EVM wallet. The coin
 /// type cannot be read back out of an xpub, so this must match the family the
@@ -20,6 +20,7 @@ pub const EVM_ACCOUNT_PATH: &str = "m/44'/60'/0'";
 pub enum ReceivingKeyError {
     InvalidPhrase,
     Derivation,
+    Entropy,
 }
 
 impl std::fmt::Display for ReceivingKeyError {
@@ -27,8 +28,43 @@ impl std::fmt::Display for ReceivingKeyError {
         match self {
             Self::InvalidPhrase => {
                 f.write_str("That is not a valid recovery phrase. Check the words and their order.")
-            }
+    }
+
+    #[test]
+    fn generated_phrase_has_twelve_valid_words() {
+        let phrase = generate_receiving_phrase().unwrap();
+        let s = phrase.as_str();
+        assert_eq!(s.split_whitespace().count(), 12);
+        assert!(bip39::Mnemonic::parse_normalized(s).is_ok());
+    }
+
+    #[test]
+    fn generated_phrase_derives_an_account_level_xpub() {
+        let phrase = generate_receiving_phrase().unwrap();
+        let xpub = evm_account_xpub(&phrase).unwrap();
+        assert!(xpub.starts_with("xpub"));
+        let parsed = XPub::from_str(&xpub).unwrap();
+        let attrs = parsed.attrs();
+        assert_eq!(attrs.depth, 3);
+        assert_eq!(u32::from(attrs.child_number), 0x8000_0000);
+    }
+
+    #[test]
+    fn two_generated_phrases_differ() {
+        let p1 = generate_receiving_phrase().unwrap();
+        let p2 = generate_receiving_phrase().unwrap();
+        assert_ne!(p1.as_str(), p2.as_str());
+    }
+
+    #[test]
+    fn entropy_error_message_is_generic() {
+        let err = ReceivingKeyError::Entropy;
+        assert!(!err.to_string().contains("phrase"));
+    }
+
+    #[test]
             Self::Derivation => f.write_str("Could not derive a key from that phrase."),
+            Self::Entropy => f.write_str("Could not get secure randomness from this browser."),
         }
     }
 }
@@ -36,6 +72,20 @@ impl std::fmt::Display for ReceivingKeyError {
 /// The base58 `xpub` at [`EVM_ACCOUNT_PATH`] for a phrase, using the standard
 /// BIP-39 seed with an empty passphrase - what an external wallet restoring
 /// the same words would show.
+
+/// Generate a fresh 12‑word BIP‑39 receiving phrase using the browser's CSPRNG.
+/// Returns the phrase wrapped in `Zeroizing` to ensure the secret is cleared from memory.
+/// Errors map to `ReceivingKeyError::Entropy` on RNG failure or `Derivation` if the entropy
+/// cannot be turned into a valid mnemonic (should not happen with 128‑bit entropy).
+pub fn generate_receiving_phrase() -> Result<zeroize::Zeroizing<String>, ReceivingKeyError> {
+    let mut entropy = [0u8; 16]; // 128‑bit entropy → 12 words
+    getrandom::fill(&mut entropy).map_err(|_| ReceivingKeyError::Entropy)?;
+    let mnemonic = bip39::Mnemonic::from_entropy(&entropy)
+        .map_err(|_| ReceivingKeyError::Derivation)?;
+    // Zero the raw entropy before exposing anything.
+    entropy.zeroize();
+    Ok(zeroize::Zeroizing::new(mnemonic.to_string()))
+}
 pub fn evm_account_xpub(phrase: &str) -> Result<String, ReceivingKeyError> {
     let mnemonic = bip39::Mnemonic::parse_normalized(phrase.trim())
         .map_err(|_| ReceivingKeyError::InvalidPhrase)?;
