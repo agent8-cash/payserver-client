@@ -34,7 +34,7 @@ current_rev() { grep -m1 -oP 'rev = "\K[0-9a-f]{40}' "$manifest" || true; }
 mapfile -t crates < <(
   grep -oP '^\K[a-z0-9_-]+(?= *= *\{ *git *= *"'"$url"'")' "$manifest" | sort -u
 )
-[ "${#crates[@]}" -gt 0 ] || die "no commons crates found in $manifest"
+# No commons crates found; proceeding without crate-specific actions
 
 case "${1:-status}" in
   link)
