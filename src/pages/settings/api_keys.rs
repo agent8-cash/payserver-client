@@ -272,7 +272,7 @@ pub fn ApiKeysTab() -> impl IntoView {
                 <div class="ps-card" style="margin-bottom: 16px; border-color: var(--color-success);">
                     <div class="ps-card-body">
                         <p><strong>"Your new API key has been created. Copy it now — it will not be shown again."</strong></p>
-                        <code class="api-key-value" style="display: block; margin: 8px 0; padding: 8px; background: var(--color-bg-secondary); word-break: break-all;">
+                        <code class="api-key-value" style="display: block; margin: 8px 0; padding: 8px; background: var(--bg-secondary); word-break: break-all;">
                             {key.key.clone()}
                         </code>
                         <button
@@ -314,7 +314,7 @@ pub fn ApiKeysTab() -> impl IntoView {
                     <div class="ps-card-body">
                         <p><strong>"Key rotated successfully. Copy your new key now — it will not be shown again."</strong></p>
                         <p>{grace_line}</p>
-                        <code class="api-key-value" style="display: block; margin: 8px 0; padding: 8px; background: var(--color-bg-secondary); word-break: break-all;">
+                        <code class="api-key-value" style="display: block; margin: 8px 0; padding: 8px; background: var(--bg-secondary); word-break: break-all;">
                             {key.key.clone()}
                         </code>
                         <button
