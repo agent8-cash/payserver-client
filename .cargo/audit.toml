@@ -1,0 +1,11 @@
+# Advisories accepted after review. Each entry says why it cannot reach this
+# client and what removes it; drop the entry once the lockfile no longer needs it.
+[advisories]
+ignore = [
+    # curve25519-dalek 4.1.3: AVX-512 backend arithmetic bug. That backend is
+    # x86_64-only and needs a nightly compiler; this crate ships as wasm32 on a
+    # stable toolchain, so the affected code is never compiled. Pulled in via
+    # payserver-commons' crypto crate (ed25519-dalek / x25519-dalek); the fix is
+    # curve25519-dalek >= 5.1.0, a major bump that has to land in commons first.
+    "RUSTSEC-2026-0620",
+]
