@@ -7,6 +7,13 @@
    Design Tokens
    ============================================ */
 :root {
+    /* Added missing custom properties */
+    --color-bg-secondary: var(--bg-secondary);
+    --color-danger: var(--color-error);
+    --color-error-bg: var(--bg-primary);
+    --space-3: var(--space-3);
+    --text-muted: var(--text-muted);
+    --text-sm: var(--text-sm);
     /* Primary colours. Indigo: high enough contrast on both grounds to
      * carry a primary action without shouting, and distinct from the
      * semantic green/amber/red so an accent never reads as a status. */
