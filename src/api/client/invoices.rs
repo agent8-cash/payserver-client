@@ -26,8 +26,18 @@ fn encode_query_param(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*'
-            | b'\'' | b'(' | b')' => out.push(byte as char),
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(byte as char),
             _ => out.push_str(&format!("%{:02X}", byte)),
         }
     }
@@ -445,7 +455,10 @@ mod tests {
 
     #[test]
     fn encode_query_param_leaves_unreserved_characters_alone() {
-        assert_eq!(encode_query_param("abcXYZ019-_.!~*'()"), "abcXYZ019-_.!~*'()");
+        assert_eq!(
+            encode_query_param("abcXYZ019-_.!~*'()"),
+            "abcXYZ019-_.!~*'()"
+        );
     }
 
     #[test]
@@ -478,8 +491,7 @@ mod tests {
             recorded.lock().unwrap().clone().unwrap(),
             RequestSpec {
                 method: "GET",
-                path: "/api/invoices?store_id=store-1&status=pending&limit=1&offset=0"
-                    .to_string(),
+                path: "/api/invoices?store_id=store-1&status=pending&limit=1&offset=0".to_string(),
                 body: None,
             }
         );
