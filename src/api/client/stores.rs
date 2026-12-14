@@ -3,10 +3,11 @@
 
 use super::{ApiClient, ApiError};
 use crate::api::{
-    CreatePaymentMethodRequest, CreateStoreRequest, CreateWalletRequest, SetTokenPolicyRequest,
-    Store, StorePaymentMethod, StoreSettings, StoreWebhook, TokenPolicy,
-    UpdatePaymentMethodRequest, UpdateStoreRequest, UpdateStoreSettingsRequest,
-    UpdateWalletRequest, UpdateWebhookRequest, Wallet, WalletXpubResponse,
+    CreatePaymentMethodRequest, CreateStoreRequest, CreateWalletRequest, RotateWalletRequest,
+    RotateWalletResponse, SetTokenPolicyRequest, Store, StorePaymentMethod, StoreSettings,
+    StoreWalletResponse, StoreWebhook, TokenPolicy, UpdatePaymentMethodRequest, UpdateStoreRequest,
+    UpdateStoreSettingsRequest, UpdateWalletRequest, UpdateWebhookRequest, Wallet,
+    WalletXpubResponse,
 };
 
 /// Path for a single wallet, shared by `update_wallet` and `delete_wallet` so
@@ -100,6 +101,31 @@ impl ApiClient {
             store_id, method_id
         ))
         .await
+    }
+
+    /// Get the wallet a store currently resolves to, on its default (eip155)
+    /// chain family, and whether that is a store-level override or the
+    /// account primary.
+    ///
+    /// 404 means nothing resolves yet - no override, no account primary in
+    /// this namespace - which is a real state, not an error to retry.
+    pub async fn get_store_wallet(&self, store_id: &str) -> Result<StoreWalletResponse, ApiError> {
+        self.get(&format!("/api/stores/{}/wallet", store_id)).await
+    }
+
+    /// Rotate the xpub this store's payment methods derive from.
+    ///
+    /// Scoped to the store, not the account: a wallet can back several
+    /// stores, and this moves only the payment methods on `store_id`. Old,
+    /// already-derived addresses stay watched until their invoices resolve -
+    /// this does not touch anything in flight.
+    pub async fn rotate_store_wallet(
+        &self,
+        store_id: &str,
+        req: &RotateWalletRequest,
+    ) -> Result<RotateWalletResponse, ApiError> {
+        self.post(&format!("/api/stores/{}/wallet/rotate", store_id), req)
+            .await
     }
 
     // =========================================================================
@@ -434,6 +460,65 @@ mod tests {
                 method: "GET",
                 path: "/api/wallets/wallet-1/xpub".to_string(),
                 body: None,
+            }
+        );
+    }
+
+    #[test]
+    fn rotate_store_wallet_posts_the_request_body_to_the_store_rotate_endpoint() {
+        // One populated rotation record, not an empty array: `methods_rotated`
+        // is a count the handler could get right while the audit trail it is
+        // supposed to summarize is missing or malshaped, and an empty
+        // `rotations` fixture can't tell the two apart. This is the payload
+        // `wallet_tab.rs` renders as the per-method table, so a renamed or
+        // retyped field here would decode as a struct-mismatch error the
+        // component turns into a generic failure - or silently drop a column -
+        // without this test ever going red.
+        let (transport, recorded) = recording_transport(serde_json::json!({
+            "store_id": "22222222-2222-2222-2222-222222222222",
+            "new_xpub_masked": "xpub6D4B...eacc",
+            "methods_rotated": 1,
+            "rotations": [{
+                "id": "44444444-4444-4444-4444-444444444444",
+                "payment_method_id": "55555555-5555-5555-5555-555555555555",
+                "chain_id": "eip155:1",
+                "asset_symbol": "ETH",
+                "previous_xpub_masked": "xpub6ZZZ...9999",
+                "previous_derivation_index": 3,
+                "rotated_at": "2026-09-24T12:00:00Z",
+            }],
+        }));
+        let client = ApiClient::with_test_transport("", transport);
+        let req = RotateWalletRequest {
+            xpub: "xpub6D4BDPcP2GT...".to_string(),
+            reason: Some("key compromise".to_string()),
+            namespace: "eip155".to_string(),
+        };
+
+        let response = block_on(client.rotate_store_wallet("store-1", &req))
+            .expect("rotation response decodes");
+
+        assert_eq!(response.methods_rotated, 1);
+        assert_eq!(response.rotations.len(), 1);
+        let rotation = &response.rotations[0];
+        assert_eq!(rotation.previous_xpub_masked, "xpub6ZZZ...9999");
+        assert_eq!(rotation.previous_derivation_index, 3);
+        assert_eq!(rotation.asset_symbol.as_deref(), Some("ETH"));
+        assert_eq!(
+            rotation.chain_id.as_ref().map(|c| c.to_string()),
+            Some("eip155:1".to_string())
+        );
+
+        assert_eq!(
+            recorded.lock().unwrap().clone().unwrap(),
+            RequestSpec {
+                method: "POST",
+                path: "/api/stores/store-1/wallet/rotate".to_string(),
+                body: Some(serde_json::json!({
+                    "xpub": "xpub6D4BDPcP2GT...",
+                    "reason": "key compromise",
+                    "namespace": "eip155",
+                })),
             }
         );
     }
