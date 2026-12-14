@@ -91,9 +91,12 @@ async fn pre_rotation_checks(
     if looks_like_a_private_key(xpub) {
         return Err(PRIVATE_KEY_MESSAGE);
     }
-    Ok((
-        fetch_outstanding_invoice_count(api, store_id).await,
-        fetch_stores_sharing_wallet(api, store_id).await,
+    // Independent checks - run concurrently rather than one after the other,
+    // since this is the mid-compromise flow where every second the operator
+    // spends staring at a spinner is a second the old key is still live.
+    Ok(futures_util::join!(
+        fetch_outstanding_invoice_count(api, store_id),
+        fetch_stores_sharing_wallet(api, store_id),
     ))
 }
 
@@ -107,13 +110,13 @@ async fn pre_rotation_checks(
 /// never ran.
 async fn fetch_outstanding_invoice_count(api: &ApiClient, store_id: &str) -> Option<i64> {
     let mut total = 0i64;
-    // The same set the server keeps watching addresses for.
-    for status in ["pending", "processing", "partially_paid"] {
-        let page = api
-            .list_invoices(Some(store_id), Some(status), None, None, Some(1), Some(0))
-            .await
-            .ok()?;
-        total += page.total;
+    // The same set the server keeps watching addresses for - independent
+    // counts, fetched together rather than one status at a time.
+    let fetches = ["pending", "processing", "partially_paid"].map(|status| {
+        api.list_invoices(Some(store_id), Some(status), None, None, Some(1), Some(0))
+    });
+    for page in futures_util::future::join_all(fetches).await {
+        total += page.ok()?.total;
     }
     Some(total)
 }
@@ -143,13 +146,18 @@ async fn fetch_stores_sharing_wallet(api: &ApiClient, store_id: &str) -> Option<
         Err(_) => return None,
     };
     let stores = api.list_stores().await.ok()?;
-    let mut resolved = Vec::with_capacity(stores.len());
-    for store in &stores {
-        let other_id = store.id.to_string();
-        if other_id == store_id {
-            continue;
-        }
-        match api.get_store_wallet(&other_id).await {
+    let others: Vec<_> = stores
+        .iter()
+        .filter(|store| store.id.to_string() != store_id)
+        .collect();
+    let other_ids: Vec<String> = others.iter().map(|store| store.id.to_string()).collect();
+    // One other store's wallet does not depend on any other's - fetch them
+    // all at once instead of one round trip at a time.
+    let fetches = other_ids.iter().map(|id| api.get_store_wallet(id));
+    let wallets = futures_util::future::join_all(fetches).await;
+    let mut resolved = Vec::with_capacity(others.len());
+    for ((store, other_id), wallet) in others.iter().zip(other_ids).zip(wallets) {
+        match wallet {
             Ok(other) => resolved.push((other_id, store.name.clone(), other.wallet.xpub_masked)),
             // No wallet resolves for this store at all - a real, ordinary
             // state (see `get_store_wallet`'s own doc), not a fetch failure.
@@ -184,6 +192,18 @@ fn confirm_rotation_disabled(
     other_stores: &Option<Vec<String>>,
 ) -> bool {
     rotating || loading_warnings || outstanding.is_none() || other_stores.is_none()
+}
+
+/// Whether the xpub input should be locked.
+///
+/// Locking only on `confirming` left a window open: the checks run (and can
+/// take seconds) *before* `confirming` becomes true, so the key being
+/// checked could be swapped for a different one - including a pasted private
+/// key, bypassing the client-side guard entirely - before the operator ever
+/// clicks Confirm. The input must lock the moment the checks start, not once
+/// they finish.
+fn xpub_input_disabled(confirming: bool, loading_warnings: bool) -> bool {
+    confirming || loading_warnings
 }
 
 /// The three warnings the confirm step shows before a rotation.
@@ -428,7 +448,7 @@ pub fn WalletTab(store_id: String) -> impl IntoView {
                             placeholder="xpub..."
                             prop:value=move || new_xpub.get()
                             on:input=move |ev| set_new_xpub.set(event_target_value(&ev))
-                            disabled=move || confirming.get()
+                            disabled=move || xpub_input_disabled(confirming.get(), loading_warnings.get())
                         />
                         <p class="form-help">
                             "An extended PUBLIC key. The server refuses a private key (xprv) on \
@@ -519,7 +539,7 @@ pub fn WalletTab(store_id: String) -> impl IntoView {
                                 <button
                                     class="ps-btn ps-btn-secondary ps-btn-sm"
                                     on:click=move |_| set_confirming.set(false)
-                                    disabled=move || rotating.get()
+                                    disabled=move || rotating.get() || loading_warnings.get()
                                 >
                                     "Cancel"
                                 </button>
@@ -1106,5 +1126,29 @@ mod tests {
     #[test]
     fn disabled_when_the_other_stores_check_failed() {
         assert!(confirm_rotation_disabled(false, false, &Some(0), &None));
+    }
+
+    // =========================================================================
+    // xpub_input_disabled - must lock the moment checks start, not once
+    // `confirming` turns true, or a pasted xprv can slip in while the
+    // checks for the value that was actually typed are still in flight.
+    // =========================================================================
+
+    #[test]
+    fn xpub_input_locked_while_checks_are_running_even_before_confirming() {
+        // This is the regression: checks are running (loading_warnings) but
+        // confirming hasn't flipped yet. The old `confirming.get()`-only
+        // condition left the input editable right here.
+        assert!(xpub_input_disabled(false, true));
+    }
+
+    #[test]
+    fn xpub_input_locked_once_confirming() {
+        assert!(xpub_input_disabled(true, false));
+    }
+
+    #[test]
+    fn xpub_input_editable_when_idle() {
+        assert!(!xpub_input_disabled(false, false));
     }
 }

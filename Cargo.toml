@@ -59,6 +59,9 @@ zeroize = "1.8"
 # Wire encoding for the `crypto` crate's wrap/unwrap output - same version the
 # `crypto` crate itself uses, so there's one base64 behavior in this binary.
 base64 = "0.22"
+# join_all/join! for the wallet-rotation pre-checks, which fire several
+# independent requests that have no reason to wait on each other.
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "async-await"] }
 # Secret/PII redaction, shared with the payservers. Zero dependencies and
 # hand-written scanners rather than regexes: `regex` costs ~1 MB of WASM.
 scrub = { workspace = true }
